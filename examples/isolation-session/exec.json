@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "process": {
+    "commandLine": "whoami",
+    "timeout": 30000
+  }
+}

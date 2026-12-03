@@ -1,0 +1,7 @@
+/target/
+**/container.id
+**/.lazymxc.lock
+**/.lazymxc-exec-*.json
+*.exe
+
+.codegraph/
