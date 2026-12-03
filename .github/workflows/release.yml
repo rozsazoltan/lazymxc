@@ -1,0 +1,102 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: calver-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ github.event_name == 'push' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Prepare release version
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        shell: pwsh
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          $version = & ./scripts/calver.ps1 -Mode Prepare
+          if (-not $version -or $version.Count -ne 1) {
+            throw 'CalVer preparation did not return exactly one version.'
+          }
+
+          git add -- Cargo.toml Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw "git add failed: $LASTEXITCODE" }
+
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Cargo files already contain CalVer $version."
+            exit 0
+          }
+          if ($LASTEXITCODE -ne 1) { throw "git diff failed: $LASTEXITCODE" }
+
+          git commit -m "chore(release): prepare $version"
+          if ($LASTEXITCODE -ne 0) { throw "git commit failed: $LASTEXITCODE" }
+
+          git push origin "HEAD:$env:DEFAULT_BRANCH"
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Could not push the version commit. The default branch may have advanced; rerun this workflow after reviewing the branch.'
+          }
+
+      - name: Validate release version
+        id: validate-version
+        shell: pwsh
+        env:
+          RELEASE_EVENT: ${{ github.event_name }}
+          RELEASE_REF: ${{ github.ref_name }}
+        run: |
+          if ($env:RELEASE_EVENT -eq 'push') {
+            $version = & ./scripts/calver.ps1 -Mode ValidateTag -Tag $env:RELEASE_REF
+          } else {
+            $version = & ./scripts/calver.ps1 -Mode ValidateNext
+          }
+
+          if (-not $version -or $version.Count -ne 1) {
+            throw 'CalVer validation did not return exactly one version.'
+          }
+
+          "release_tag=v$version" | Add-Content -Path $env:GITHUB_OUTPUT -Encoding utf8
+          "release_commit=$(git rev-parse HEAD)" | Add-Content -Path $env:GITHUB_OUTPUT -Encoding utf8
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Prepare release assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/lazymxc.exe dist/lazymxc.exe
+
+          $name = 'lazymxc.exe'
+          $hash = (Get-FileHash -Algorithm SHA256 "dist/$name").Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -Encoding ascii "dist/$name.sha256"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.validate-version.outputs.release_tag }}
+          target_commitish: ${{ steps.validate-version.outputs.release_commit }}
+          files: |
+            dist/lazymxc.exe
+            dist/lazymxc.exe.sha256
+          generate_release_notes: true
+          skip_if_release_exists: true
