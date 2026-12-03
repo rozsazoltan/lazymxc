@@ -6,8 +6,10 @@ use std::{collections::VecDeque, fs, process::Command, sync::mpsc::{self, Receiv
 pub enum Focus { Actions, Files, Output }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum View { Output, Config }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum State { Unprovisioned, Stopped, Running, Unknown }
 pub enum Mode { Normal, Help { scroll: u16 }, Command(String), Confirm(String) }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Action { Probe, Init, Provision, Start, Run, Command, Stop, Deprovision }
 pub const ACTIONS: [Action; 8] = [Action::Probe, Action::Init, Action::Provision, Action::Start, Action::Run, Action::Command, Action::Stop, Action::Deprovision];
 impl Action {
@@ -26,6 +28,7 @@ pub struct App {
     pub file: usize,
     pub busy: Option<Operation>,
     pub observed: String,
+    pub state: State,
     pub notice: String,
     pub logs: VecDeque<String>,
     pub scroll: usize,
@@ -42,7 +45,7 @@ impl App {
         let (tx, rx) = mpsc::sync_channel(256);
         let mut app = Self {
             client, focus: Focus::Actions, view: View::Output, mode: Mode::Normal,
-            action: 0, file: 0, busy: None, observed: "Unknown (not queried)".into(),
+            action: 0, file: 0, busy: None, observed: "Unknown (not queried)".into(), state: State::Unprovisioned,
             notice: "Select an action or press ? for help".into(), logs: VecDeque::new(), scroll: 0,
             preview_scroll: 0, preview: String::new(), id: String::new(), backend: String::new(), quit: false, tx, rx,
         };
@@ -53,7 +56,21 @@ impl App {
     pub fn refresh(&mut self) {
         self.id = match self.client.project.id() { Ok(Some(id)) => id, Ok(None) => "(not provisioned locally)".into(), Err(e) => format!("Error: {e:#}") };
         self.backend = self.client.project.read_config("provision.json").ok().and_then(|v| v.get("containment").and_then(|v| v.as_str()).map(str::to_owned)).unwrap_or_else(|| "Unknown".into());
+        if !self.provisioned() { self.state = State::Unprovisioned; }
+        else if self.state == State::Unprovisioned { self.state = State::Unknown; }
+        self.action = self.action.min(self.available().len().saturating_sub(1));
         self.refresh_preview();
+    }
+    fn provisioned(&self) -> bool { !self.id.starts_with("(not provisioned") && !self.id.starts_with("Error:") }
+    pub fn available(&self) -> Vec<Action> {
+        let provisioned = self.provisioned();
+        ACTIONS.iter().copied().filter(|action| match action {
+            Action::Probe | Action::Init => true,
+            Action::Provision => !provisioned,
+            Action::Start => provisioned && self.state != State::Running,
+            Action::Run | Action::Command | Action::Stop => provisioned && self.state == State::Running,
+            Action::Deprovision => provisioned,
+        }).collect()
     }
     fn refresh_preview(&mut self) {
         self.preview_scroll = 0;
@@ -73,14 +90,18 @@ impl App {
                 Ok(Message::Line(line)) => self.log(line),
                 Ok(Message::Done(op, result)) => {
                     self.busy = None;
+                    let lifecycle = matches!(op, Operation::Provision | Operation::Start | Operation::Stop | Operation::Deprovision);
                     match result {
                         Ok(message) => {
-                            if matches!(op, Operation::Provision | Operation::Start | Operation::Stop | Operation::Deprovision) { self.observed = message.clone(); }
+                            if lifecycle {
+                                self.observed = message.clone();
+                                self.state = match op { Operation::Provision => State::Stopped, Operation::Start => State::Running, Operation::Stop => State::Stopped, Operation::Deprovision => State::Unprovisioned, _ => self.state };
+                            }
                             self.notice = message.clone();
                             self.log(format!("[ok] {message}"));
                         }
                         Err(error) => {
-                            if matches!(op, Operation::Provision | Operation::Start | Operation::Stop | Operation::Deprovision) { self.observed = "Unknown (operation failed)".into(); }
+                            if lifecycle { self.observed = "Unknown (operation failed)".into(); self.state = State::Unknown; }
                             self.notice = format!("{} failed; see output", op.name());
                             self.log(format!("[error] {error}"));
                         }
@@ -109,6 +130,7 @@ impl App {
     }
     fn activate(&mut self, action: Action) {
         if self.busy.is_some() { self.notice = "Wait for the active operation to finish".into(); return; }
+        if !self.available().contains(&action) { self.notice = format!("{} is not available in the current state", action.label()); return; }
         match action {
             Action::Probe => self.launch(Operation::Probe, None),
             Action::Init => {
@@ -142,7 +164,7 @@ impl App {
     }
     fn move_selection(&mut self, delta: i32) {
         match self.focus {
-            Focus::Actions => self.action = (self.action as i32 + delta).clamp(0, ACTIONS.len() as i32 - 1) as usize,
+            Focus::Actions => { let len = self.available().len().max(1) as i32; self.action = (self.action as i32 + delta).clamp(0, len - 1) as usize; }
             Focus::Files => { self.file = (self.file as i32 + delta).clamp(0, CONFIGS.len() as i32 - 1) as usize; self.view = View::Config; self.refresh_preview(); }
             Focus::Output => self.scroll = (self.scroll as i32 - delta).clamp(0, self.logs.len() as i32) as usize,
         }
@@ -206,16 +228,50 @@ impl App {
             KeyCode::PageUp => if self.view == View::Config { self.preview_scroll = self.preview_scroll.saturating_sub(12); } else { self.scroll = self.scroll.saturating_add(12).min(self.logs.len()); },
             KeyCode::PageDown => if self.view == View::Config { self.preview_scroll = self.preview_scroll.saturating_add(12); } else { self.scroll = self.scroll.saturating_sub(12); },
             KeyCode::End => { self.scroll = 0; self.preview_scroll = 0; }
-            KeyCode::Enter => match self.focus { Focus::Actions => self.activate(ACTIONS[self.action]), Focus::Files => self.edit_file(), Focus::Output => self.scroll = 0 },
-            KeyCode::Char('r') => { if self.busy.is_none() { self.observed = "Unknown (not queried)".into(); self.refresh(); self.notice = "Reloaded project files".into(); } }
+            KeyCode::Enter => match self.focus { Focus::Actions => { if let Some(action) = self.available().get(self.action).copied() { self.activate(action); } }, Focus::Files => self.edit_file(), Focus::Output => self.scroll = 0 },
+            KeyCode::Char('r') => { if self.busy.is_none() { self.observed = "Unknown (not queried)".into(); self.state = if self.provisioned() { State::Unknown } else { State::Unprovisioned }; self.refresh(); self.notice = "Reloaded project files".into(); } }
             KeyCode::Char('o') => self.change_focus(Focus::Output),
             KeyCode::Char('?') => self.mode = Mode::Help { scroll: 0 },
-            KeyCode::Char(c) => if let Some(action) = ACTIONS.iter().find(|a| a.key().starts_with(c)) { self.activate(*action); },
+            KeyCode::Char(c) => if let Some(action) = self.available().into_iter().find(|a| a.key().starts_with(c)) { self.activate(action); },
             _ => {}
         }
     }
     fn request_quit(&mut self) {
         if self.busy.is_some() { self.notice = "Operation in progress; quitting is disabled to preserve lifecycle state".into(); }
         else { self.quit = true; }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actions_follow_session_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client { executable: "wxc-exec".into(), project: crate::project::Project::open(dir.path()).unwrap() };
+        let mut app = App::new(client);
+        assert!(app.available().contains(&Action::Provision));
+        assert!(!app.available().contains(&Action::Start));
+
+        app.id = "sandbox-1".into();
+        app.state = State::Stopped;
+        assert!(app.available().contains(&Action::Start));
+        assert!(!app.available().contains(&Action::Stop));
+        assert!(!app.available().contains(&Action::Provision));
+
+        app.state = State::Running;
+        assert!(!app.available().contains(&Action::Start));
+        assert!(app.available().contains(&Action::Stop));
+        assert!(app.available().contains(&Action::Run));
+
+        app.state = State::Unknown;
+        assert!(app.available().contains(&Action::Start));
+        assert!(!app.available().contains(&Action::Stop));
+
+        app.state = State::Unprovisioned;
+        app.id = "(not provisioned locally)".into();
+        assert!(app.available().contains(&Action::Provision));
+        assert!(!app.available().contains(&Action::Deprovision));
     }
 }

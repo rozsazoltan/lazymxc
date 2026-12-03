@@ -1,11 +1,11 @@
-use crate::{app::{App, Focus, Mode, View, ACTIONS}, project::CONFIGS};
+use crate::{app::{App, Focus, Mode, View}, project::CONFIGS};
 use ratatui::{layout::{Alignment, Constraint, Direction, Layout, Rect}, style::{Color, Modifier, Style}, text::{Line, Span}, widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap}, Frame};
 
 const ACCENT: Color = Color::Cyan;
 const MUTED: Color = Color::DarkGray;
 type HelpSection = (&'static str, &'static [(&'static str, &'static str)]);
 const HELP: &[HelpSection] = &[
-    ("Global", &[("?", "Open or close this help"), ("Esc", "Close help / cancel dialog"), ("q", "Quit lazymxc"), ("Tab / Shift+Tab", "Switch focus"), ("1 / 2 / 3", "Focus actions, files, output"), ("r", "Reload project files")]),
+    ("Global", &[("?", "Open or close this help"), ("Esc", "Close help / cancel dialog"), ("q", "Quit lazymxc"), ("Tab / Shift+Tab", "Switch focus"), ("1 / 2 / 3", "Focus actions, files, output"), ("r", "Reload project files"), ("Actions", "Only actions valid now are listed")]),
     ("Navigation", &[("j / k, Up / Down", "Move selection, scroll output"), ("PageUp / PageDown", "Scroll output or config preview"), ("End", "Follow output / reset preview"), ("Enter", "Run selected action or edit config")]),
     ("Lifecycle", &[("b", "Probe backends"), ("i", "Initialize missing sample configs"), ("p", "Provision container"), ("s", "Start session"), ("e", "Run exec.json"), ("c", "Run custom command"), ("x", "Stop session"), ("d", "Deprovision (type DELETE)")]),
     ("Panels", &[("o", "Show output"), ("Enter", "Open selected config file in editor")]),
@@ -28,7 +28,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     let left = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(8), Constraint::Length(5)]).split(cols[0]);
     let right = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(6), Constraint::Min(4)]).split(cols[1]);
 
-    let actions: Vec<ListItem> = ACTIONS.iter().map(|action| {
+    let actions: Vec<ListItem> = app.available().into_iter().map(|action| {
         let color = if matches!(action, crate::app::Action::Deprovision) { Color::Red } else { Color::Reset };
         ListItem::new(Line::from(vec![Span::styled(format!(" {} ", action.key()), Style::default().fg(ACCENT)), Span::styled(action.label(), Style::default().fg(color))]))
     }).collect();

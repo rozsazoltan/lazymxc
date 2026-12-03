@@ -113,6 +113,8 @@ The folder name serves as the display name. No additional application-specific c
 
 The diagram is a layout illustration, not a screenshot of a tested binary.
 
+The Actions pane lists only the actions that make sense for the current state: `Provision` before a local ID exists, `Start` when the last observation is stopped or unknown, and `Run`/`Command`/`Stop` while running. Unavailable shortcuts do nothing.
+
 | Key | Action |
 | --- | --- |
 | `Tab` / `Shift+Tab` / `1`–`3` | Switch focus |
