@@ -3,13 +3,13 @@ mod mxc;
 mod project;
 mod ui;
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use app::App;
 use clap::{Parser, Subcommand};
 use crossterm::event::{self, Event, KeyEventKind};
-use mxc::Client;
-use project::Project;
-use std::{path::PathBuf, time::Duration};
+use mxc::{Client, Message, Operation};
+use project::{Project, CONFIGS};
+use std::{path::PathBuf, sync::mpsc, thread, time::Duration};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -27,12 +27,30 @@ struct Cli {
 enum Commands {
     /// Create missing example JSON files without replacing existing files.
     Init,
+    /// Start the provisioned container without the TUI.
+    Start,
+    /// Stop the running container without the TUI.
+    Stop,
+    /// Print the local container ID, backend, and config file status.
+    Status,
 }
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    if matches!(cli.command, Some(Commands::Init)) {
+    if matches!(cli.command.as_ref(), Some(Commands::Init)) {
         std::fs::create_dir_all(&cli.dir).context("Create project directory")?;
         for note in Project::open(&cli.dir)?.init()? { println!("{note}"); }
+        return Ok(());
+    }
+    if matches!(cli.command.as_ref(), Some(Commands::Status)) {
+        let project = Project::open(&cli.dir)?;
+        let id = project.id()?.unwrap_or_else(|| "(none)".into());
+        let backend = project.read_config("provision.json").ok().and_then(|v| v.get("containment").and_then(|v| v.as_str()).map(str::to_owned)).unwrap_or_else(|| "Unknown".into());
+        let configs = CONFIGS.iter().map(|name| if project.path(name).exists() { (*name).to_owned() } else { format!("{name} (missing)") }).collect::<Vec<_>>().join(", ");
+        println!("Path    {}", project.root.display());
+        println!("ID      {id}");
+        println!("Backend {backend}");
+        println!("Configs {configs}");
+        println!("State   Unknown (MXC exposes no status operation)");
         return Ok(());
     }
     let project = Project::open(&cli.dir)?;
@@ -41,7 +59,13 @@ fn main() -> Result<()> {
         Some(path) => std::env::current_dir()?.join(path),
         None => PathBuf::from(if cfg!(windows) { "wxc-exec.exe" } else { "wxc-exec" }),
     };
-    let mut app = App::new(Client { executable, project });
+    let client = Client { executable, project };
+    match cli.command {
+        Some(Commands::Start) => return run_once(client, Operation::Start),
+        Some(Commands::Stop) => return run_once(client, Operation::Stop),
+        _ => {}
+    }
+    let mut app = App::new(client);
     let mut terminal = ratatui::init();
     let result = (|| -> Result<()> {
         while !app.quit {
@@ -57,4 +81,15 @@ fn main() -> Result<()> {
     })();
     ratatui::restore();
     result
+}
+
+fn run_once(client: Client, op: Operation) -> Result<()> {
+    let (tx, rx) = mpsc::sync_channel(256);
+    let worker = thread::spawn(move || client.run(op, None, &tx));
+    for message in rx {
+        if let Message::Line(line) = message { println!("{line}"); }
+    }
+    let summary = worker.join().map_err(|_| anyhow!("{} worker panicked", op.name()))??;
+    println!("{summary}");
+    Ok(())
 }

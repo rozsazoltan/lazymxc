@@ -70,6 +70,18 @@ mise exec -- D:\program\lazymxc\lazymxc.exe --dir D:\dev\mxc
 
 Use `--executor D:\path\to\wxc-exec.exe` to bypass PATH lookup. The default executable is `wxc-exec.exe` on Windows. The child process inherits the host mise environment; the tool does not rewrite it.
 
+### Headless commands
+
+Run one lifecycle operation without the TUI and stream the same output:
+
+```powershell
+lazymxc --dir D:\dev\mxc start
+lazymxc --dir D:\dev\mxc stop
+lazymxc --dir D:\dev\mxc status
+```
+
+`start` and `stop` exit non-zero when the project state is invalid or MXC fails. `status` reports only local files: MXC exposes no container status operation, so the runtime state stays unknown between runs.
+
 ### Create a new project
 
 ```powershell
