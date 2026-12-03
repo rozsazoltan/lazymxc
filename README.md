@@ -82,6 +82,8 @@ lazymxc --dir D:\dev\mxc status
 
 `start` and `stop` exit non-zero when the project state is invalid or MXC fails. `status` reports only local files: MXC exposes no container status operation, so the runtime state stays unknown between runs.
 
+`-q`/`--quiet` suppresses output: `start` and `stop` print nothing on success, and `status -q` prints nothing and exits `0` when `container.id` exists, `1` when it does not. Errors still go to stderr.
+
 ### Create a new project
 
 ```powershell

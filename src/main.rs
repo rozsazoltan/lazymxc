@@ -20,6 +20,9 @@ struct Cli {
     /// Path to wxc-exec.exe. By default, resolve it from PATH.
     #[arg(long, global = true)]
     executor: Option<PathBuf>,
+    /// Suppress output; the exit status carries the outcome.
+    #[arg(short = 'q', long, global = true)]
+    quiet: bool,
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -38,12 +41,14 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     if matches!(cli.command.as_ref(), Some(Commands::Init)) {
         std::fs::create_dir_all(&cli.dir).context("Create project directory")?;
-        for note in Project::open(&cli.dir)?.init()? { println!("{note}"); }
+        for note in Project::open(&cli.dir)?.init()? { if !cli.quiet { println!("{note}"); } }
         return Ok(());
     }
     if matches!(cli.command.as_ref(), Some(Commands::Status)) {
         let project = Project::open(&cli.dir)?;
-        let id = project.id()?.unwrap_or_else(|| "(none)".into());
+        let id = project.id()?;
+        if cli.quiet { std::process::exit(if id.is_some() { 0 } else { 1 }); }
+        let id = id.unwrap_or_else(|| "(none)".into());
         let backend = project.read_config("provision.json").ok().and_then(|v| v.get("containment").and_then(|v| v.as_str()).map(str::to_owned)).unwrap_or_else(|| "Unknown".into());
         let configs = CONFIGS.iter().map(|name| if project.path(name).exists() { (*name).to_owned() } else { format!("{name} (missing)") }).collect::<Vec<_>>().join(", ");
         println!("Path    {}", project.root.display());
@@ -61,8 +66,8 @@ fn main() -> Result<()> {
     };
     let client = Client { executable, project };
     match cli.command {
-        Some(Commands::Start) => return run_once(client, Operation::Start),
-        Some(Commands::Stop) => return run_once(client, Operation::Stop),
+        Some(Commands::Start) => return run_once(client, Operation::Start, cli.quiet),
+        Some(Commands::Stop) => return run_once(client, Operation::Stop, cli.quiet),
         _ => {}
     }
     let mut app = App::new(client);
@@ -83,13 +88,13 @@ fn main() -> Result<()> {
     result
 }
 
-fn run_once(client: Client, op: Operation) -> Result<()> {
+fn run_once(client: Client, op: Operation, quiet: bool) -> Result<()> {
     let (tx, rx) = mpsc::sync_channel(256);
     let worker = thread::spawn(move || client.run(op, None, &tx));
     for message in rx {
-        if let Message::Line(line) = message { println!("{line}"); }
+        if let Message::Line(line) = message { if !quiet { println!("{line}"); } }
     }
     let summary = worker.join().map_err(|_| anyhow!("{} worker panicked", op.name()))??;
-    println!("{summary}");
+    if !quiet { println!("{summary}"); }
     Ok(())
 }
