@@ -3,6 +3,13 @@ use ratatui::{layout::{Alignment, Constraint, Direction, Layout, Rect}, style::{
 
 const ACCENT: Color = Color::Cyan;
 const MUTED: Color = Color::DarkGray;
+type HelpSection = (&'static str, &'static [(&'static str, &'static str)]);
+const HELP: &[HelpSection] = &[
+    ("Global", &[("?", "Open or close this help"), ("Esc", "Close help / cancel dialog"), ("q", "Quit lazymxc"), ("Tab / Shift+Tab", "Switch focus"), ("1 / 2 / 3", "Focus actions, files, output"), ("r", "Reload project files")]),
+    ("Navigation", &[("j / k, Up / Down", "Move selection, scroll output"), ("PageUp / PageDown", "Scroll output or config preview"), ("End", "Follow output / reset preview"), ("Enter", "Run selected action or edit config")]),
+    ("Lifecycle", &[("b", "Probe backends"), ("i", "Initialize missing sample configs"), ("p", "Provision container"), ("s", "Start session"), ("e", "Run exec.json"), ("c", "Run custom command"), ("x", "Stop session"), ("d", "Deprovision (type DELETE)")]),
+    ("Panels", &[("o", "Show output"), ("Enter", "Open selected config file in editor")]),
+];
 fn block(title: &str, active: bool) -> Block<'_> {
     Block::default().title(title).borders(Borders::ALL).border_style(Style::default().fg(if active { ACCENT } else { MUTED }))
 }
@@ -65,12 +72,30 @@ pub fn render(frame: &mut Frame, app: &App) {
     frame.render_widget(Paragraph::new(footer), rows[2]);
     match &app.mode {
         Mode::Normal => {}
+        Mode::Help { scroll } => help_overlay(frame, *scroll),
         Mode::Command(value) => modal(frame, " Execute command ", "Raw MXC commandLine (non-interactive). Enter: run · Esc: cancel", value, ACCENT),
         Mode::Confirm(value) => modal(frame, " Deprovision container ", "Permanent removal of the isolated user and its data. Type DELETE and press Enter.", value, Color::Red),
     }
 }
 fn detail<'a>(label: &'a str, value: String) -> Line<'a> {
     Line::from(vec![Span::styled(format!("{label:<7}"), Style::default().fg(MUTED)), Span::raw(value)])
+}
+fn help_overlay(frame: &mut Frame, scroll: u16) {
+    let a = frame.area();
+    let width = a.width.saturating_sub(6).min(76);
+    let height = a.height.saturating_sub(4).min(30);
+    let rect = Rect::new(a.x + (a.width-width)/2, a.y + (a.height-height)/2, width, height);
+    frame.render_widget(Clear, rect);
+    let mut lines: Vec<Line> = Vec::new();
+    for (index, (section, bindings)) in HELP.iter().enumerate() {
+        if index > 0 { lines.push(Line::raw("")); }
+        lines.push(Line::styled(format!(" {section}"), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)));
+        for (key, description) in *bindings {
+            lines.push(Line::from(vec![Span::raw("  "), Span::styled(format!("{key:<20}"), Style::default().fg(ACCENT)), Span::raw(*description)]));
+        }
+    }
+    let block = Block::default().title(" Help ").title_bottom(" Esc/? close · j/k/PgUp/PgDn scroll ").borders(Borders::ALL).border_style(Style::default().fg(ACCENT));
+    frame.render_widget(Paragraph::new(lines).block(block).scroll((scroll, 0)), rect);
 }
 fn modal(frame: &mut Frame, title: &str, message: &str, value: &str, color: Color) {
     let a = frame.area();
@@ -80,4 +105,20 @@ fn modal(frame: &mut Frame, title: &str, message: &str, value: &str, color: Colo
     frame.render_widget(Clear, rect);
     let lines = vec![Line::raw(message), Line::raw(""), Line::styled(format!("> {value}▌"), Style::default().fg(color)), Line::raw(""), Line::styled("Esc: cancel", Style::default().fg(MUTED))];
     frame.render_widget(Paragraph::new(lines).block(Block::default().title(title).borders(Borders::ALL).border_style(Style::default().fg(color))).wrap(Wrap { trim: false }).alignment(Alignment::Left), rect);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{backend::TestBackend, Terminal};
+
+    #[test]
+    fn help_overlay_lists_shortcuts() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
+        terminal.draw(|frame| help_overlay(frame, 0)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let rendered: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(rendered.contains("Help"));
+        assert!(rendered.contains("Deprovision"));
+    }
 }

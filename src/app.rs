@@ -6,7 +6,7 @@ use std::{collections::VecDeque, fs, process::Command, sync::mpsc::{self, Receiv
 pub enum Focus { Actions, Files, Output }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum View { Output, Config }
-pub enum Mode { Normal, Command(String), Confirm(String) }
+pub enum Mode { Normal, Help { scroll: u16 }, Command(String), Confirm(String) }
 #[derive(Clone, Copy)]
 pub enum Action { Probe, Init, Provision, Start, Run, Command, Stop, Deprovision }
 pub const ACTIONS: [Action; 8] = [Action::Probe, Action::Init, Action::Provision, Action::Start, Action::Run, Action::Command, Action::Stop, Action::Deprovision];
@@ -159,6 +159,17 @@ impl App {
     pub fn key(&mut self, key: KeyEvent) {
         // Modal input is handled separately so destructive shortcuts cannot leak through.
         match std::mem::replace(&mut self.mode, Mode::Normal) {
+            Mode::Help { mut scroll } => {
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('?') => return,
+                    KeyCode::Char('j') | KeyCode::Down => scroll = scroll.saturating_add(1),
+                    KeyCode::Char('k') | KeyCode::Up => scroll = scroll.saturating_sub(1),
+                    KeyCode::PageDown => scroll = scroll.saturating_add(10),
+                    KeyCode::PageUp => scroll = scroll.saturating_sub(10),
+                    _ => {}
+                }
+                self.mode = Mode::Help { scroll }; return;
+            }
             Mode::Command(mut value) => {
                 match key.code {
                     KeyCode::Esc => return,
@@ -198,7 +209,7 @@ impl App {
             KeyCode::Enter => match self.focus { Focus::Actions => self.activate(ACTIONS[self.action]), Focus::Files => self.edit_file(), Focus::Output => self.scroll = 0 },
             KeyCode::Char('r') => { if self.busy.is_none() { self.observed = "Unknown (not queried)".into(); self.refresh(); self.notice = "Reloaded project files".into(); } }
             KeyCode::Char('o') => self.change_focus(Focus::Output),
-            KeyCode::Char('?') => { self.change_focus(Focus::Output); self.log("Tab/1-3: focus | j/k: navigate | Enter: select/edit | PgUp/PgDn: scroll | End: follow | r: reload | q: quit".into()); self.log("b probe | i init | p provision | s start | e exec.json | c command | x stop | d deprovision".into()); }
+            KeyCode::Char('?') => self.mode = Mode::Help { scroll: 0 },
             KeyCode::Char(c) => if let Some(action) = ACTIONS.iter().find(|a| a.key().starts_with(c)) { self.activate(*action); },
             _ => {}
         }
