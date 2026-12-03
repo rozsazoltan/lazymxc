@@ -17,9 +17,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --all-targets
-      - run: cargo clippy --all-targets
-      - run: cargo build --release
+      - uses: jdx/mr-boxington-action@v1
+      - run: mbx test --all-targets
+      - run: mbx clippy --all-targets
+      - run: mbx build --release
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
