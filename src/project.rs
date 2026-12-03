@@ -32,8 +32,18 @@ impl Project {
     }
     pub fn lock(&self) -> Result<File> {
         let f = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(self.path(".lazymxc.lock"))?;
-        FileExt::try_lock_exclusive(&f).context("Another lazymxc operation holds the project lock")?;
-        Ok(f)
+        // Retry briefly: flock can still report a just-closed lock on loaded CI filesystems.
+        let mut last = None;
+        for attempt in 0..40 {
+            match FileExt::try_lock_exclusive(&f) {
+                Ok(()) => return Ok(f),
+                Err(e) => {
+                    last = Some(e);
+                    if attempt < 39 { std::thread::sleep(std::time::Duration::from_millis(5)); }
+                }
+            }
+        }
+        Err(last.unwrap()).context("Another lazymxc operation holds the project lock")
     }
     pub fn id(&self) -> Result<Option<String>> {
         match fs::read_to_string(self.path("container.id")) {
