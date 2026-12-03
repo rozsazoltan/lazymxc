@@ -62,10 +62,12 @@ impl App {
         self.refresh_preview();
     }
     fn provisioned(&self) -> bool { !self.id.starts_with("(not provisioned") && !self.id.starts_with("Error:") }
+    fn needs_init(&self) -> bool { CONFIGS.iter().any(|name| !self.client.project.path(name).exists()) }
     pub fn available(&self) -> Vec<Action> {
         let provisioned = self.provisioned();
         ACTIONS.iter().copied().filter(|action| match action {
-            Action::Probe | Action::Init => true,
+            Action::Probe => true,
+            Action::Init => self.needs_init(),
             Action::Provision => !provisioned,
             Action::Start => provisioned && self.state != State::Running,
             Action::Run | Action::Command | Action::Stop => provisioned && self.state == State::Running,
@@ -251,6 +253,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let client = Client { executable: "wxc-exec".into(), project: crate::project::Project::open(dir.path()).unwrap() };
         let mut app = App::new(client);
+        assert!(app.available().contains(&Action::Init));
+        for name in CONFIGS { std::fs::write(app.client.project.path(name), "{}").unwrap(); }
+        assert!(!app.available().contains(&Action::Init));
         assert!(app.available().contains(&Action::Provision));
         assert!(!app.available().contains(&Action::Start));
 
