@@ -1,6 +1,6 @@
 [package]
 name = "lazymxc"
-version = "0.1.0"
+version = "2026.12.0"
 edition = "2021"
 rust-version = "1.88"
 description = "A directory-based terminal UI for Microsoft MXC"

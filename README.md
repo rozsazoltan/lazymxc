@@ -175,7 +175,7 @@ cargo clippy --all-targets
 cargo build --release
 ```
 
-The supplied GitHub Actions workflow runs tests on Windows and uploads the built executable. The distribution does not include a compiled binary or Cargo.lock; generate and commit the lockfile after the first successful build. Unit tests cover configuration creation, ID persistence and envelope parsing, and a Unix-only mock-executor test covers the lifecycle wrapper without MXC. Windows integration still needs a real MXC-enabled host.
+The supplied GitHub Actions workflow runs tests on Windows and uploads the built executable. The distribution does not include a compiled binary. Unit tests cover configuration creation, ID persistence and envelope parsing, and a Unix-only mock-executor test covers the lifecycle wrapper without MXC. Windows integration still needs a real MXC-enabled host.
 
 ## References
 
